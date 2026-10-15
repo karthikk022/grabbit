@@ -16,15 +16,16 @@ function resolvePython() {
 }
 const PY = resolvePython();
 
-// Allowed quality keys -> yt-dlp -f selectors (prefer merge, fallback to single file)
-// Shorts/recent YouTube has NO combined file — needs bv+ba merge via ffmpeg.
+// Allowed quality keys -> yt-dlp -f selectors.
+// Prefer H.264 (avc1) + AAC (mp4a) so files open in Windows Media Player / Movies & TV.
+// AV1 (av01) + Opus only plays in VLC/Chrome — WMP throws 0xC00D5212. Fallbacks keep old behavior.
 const QUALITY_MAP = {
-  best:  'bv*+ba/b',
-  '1080p': 'bv*[height<=1080]+ba/b[height<=1080]/b',
-  '720p':  'bv*[height<=720]+ba/b[height<=720]/b',
-  '480p':  'bv*[height<=480]+ba/b[height<=480]/b',
-  '360p':  'bv*[height<=360]+ba/b[height<=360]/b',
-  audio:  'bestaudio/bestaudio*',
+  best:  'bv*[vcodec^=avc1]+ba[acodec^=mp4a]/bv*+ba/b',
+  '1080p': 'bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080]+ba/b[height<=1080]/b',
+  '720p':  'bv*[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=720]+ba/b[height<=720]/b',
+  '480p':  'bv*[height<=480][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=480]+ba/b[height<=480]/b',
+  '360p':  'bv*[height<=360][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=360]+ba/b[height<=360]/b',
+  audio:  'bestaudio[acodec^=mp4a]/bestaudio/bestaudio*',
 };
 function mapQuality(q) {
   if (!q) return QUALITY_MAP.best;
