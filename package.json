@@ -1,7 +1,7 @@
 {
-  "name": "cobalt-clone",
+  "name": "grabbit",
   "version": "1.0.0",
-  "description": "cobalt.tools clone built with REA evidence - frontend + yt-dlp backend",
+  "description": "grabbit - save what you love - frontend + yt-dlp backend",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

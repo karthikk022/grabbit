@@ -111,4 +111,4 @@ app.get('/api/dl', async (req, res) => {
   p.stdout.pipe(res);
 });
 
-app.listen(PORT, () => console.log(`cobalt-clone running -> http://localhost:${PORT}/ (PY=${PY})`));
+app.listen(PORT, () => console.log(`grabbit running -> http://localhost:${PORT}/ (PY=${PY})`));
