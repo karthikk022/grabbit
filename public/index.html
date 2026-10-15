@@ -215,7 +215,10 @@ $('dl').onclick=async()=>{
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>URL.revokeObjectURL(a.href),5000);
     $('progtext').textContent=`done — ${(got/1048576).toFixed(1)} MB saved as ${safe.slice(0,30)}`;
-  }catch(e){showErr(e.message)}
+  }catch(e){
+    const msg=String(e.message||e);
+    showErr(msg.includes('Failed to fetch') ? 'Download stream broke — try again now (emoji-title fix is in), or switch to audio quality.' : msg);
+  }
   d.disabled=false; d.textContent=old;
 };
 $('url').addEventListener('keydown',e=>{ if(e.key==='Enter') $('go').click(); });

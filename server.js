@@ -16,14 +16,15 @@ function resolvePython() {
 }
 const PY = resolvePython();
 
-// Allowed quality keys -> yt-dlp -f selectors (single-file, no ffmpeg merge needed)
+// Allowed quality keys -> yt-dlp -f selectors (prefer merge, fallback to single file)
+// Shorts/recent YouTube has NO combined file — needs bv+ba merge via ffmpeg.
 const QUALITY_MAP = {
-  best:  'b',
-  '1080p': 'b[height<=1080]/b',
-  '720p':  'b[height<=720]/b',
-  '480p':  'b[height<=480]/b',
-  '360p':  'b[height<=360]/b',
-  audio:  'bestaudio/b',
+  best:  'bv*+ba/b',
+  '1080p': 'bv*[height<=1080]+ba/b[height<=1080]/b',
+  '720p':  'bv*[height<=720]+ba/b[height<=720]/b',
+  '480p':  'bv*[height<=480]+ba/b[height<=480]/b',
+  '360p':  'bv*[height<=360]+ba/b[height<=360]/b',
+  audio:  'bestaudio/bestaudio*',
 };
 function mapQuality(q) {
   if (!q) return QUALITY_MAP.best;
@@ -83,7 +84,7 @@ app.post('/api/info', async (req, res) => {
   }
 });
 
-// GET /api/dl?url=...&quality=720p&title=... -> stream single file with audio+video (no ffmpeg merge needed)
+// GET /api/dl?url=...&quality=720p&title=... -> download to temp (merge via ffmpeg), then stream
 app.get('/api/dl', async (req, res) => {
   const url = req.query.url;
   const quality = mapQuality(req.query.quality || req.query.format || 'best');
@@ -92,23 +93,60 @@ app.get('/api/dl', async (req, res) => {
   let safeTitle = sanitizeTitle(req.query.title || 'video');
   const isAudio = (req.query.quality || req.query.format || '') === 'audio';
   const ext = isAudio ? 'm4a' : 'mp4';
-  const filename = `${safeTitle}.${ext}`;
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  // Fix: quoted filename="" must be ascii/latin1 — emoji like 😂 throws ERR_INVALID_CHAR
+  // and kills the request (browser sees "Failed to fetch"). Use ascii fallback + utf8 filename*.
+  const fullUtf8 = `${safeTitle}.${ext}`;
+  const asciiBase = safeTitle.replace(/[^\x20-\x7E]/g, '').replace(/"/g, '').trim().slice(0, 60) || 'video';
+  const asciiFile = `${asciiBase}.${ext}`;
+  try {
+    res.setHeader('Content-Disposition', `attachment; filename="${asciiFile}"; filename*=UTF-8''${encodeURIComponent(fullUtf8)}`);
+  } catch (e) {
+    res.setHeader('Content-Disposition', 'attachment; filename="video.mp4"');
+  }
   res.setHeader('Content-Type', isAudio ? 'audio/mp4' : 'video/mp4');
   res.setHeader('X-Quality', quality);
-  const p = spawn(PY, ['-m', 'yt_dlp', '-f', quality, '--no-playlist', '--no-warnings', '-o', '-', url]);
+  // Download to temp file first (allows ffmpeg merge for Shorts), then stream.
+  // Piping stdout directly fails for Shorts: no combined format exists, merge needs a file.
+  const os = require('os');
+  const tmp = path.join(os.tmpdir(), `grabbit-${Date.now()}-${Math.round(Math.random()*1e6)}.%(ext)s`);
+  // video: merge bv+ba -> mp4 (needs ffmpeg). audio: extract -> m4a (merge-output-format m4a is invalid).
+  const args = isAudio
+    ? ['-f', quality, '--no-playlist', '--no-warnings', '--extract-audio', '--audio-format', 'm4a', '--audio-quality', '0', '-o', tmp, url]
+    : ['-f', quality, '--no-playlist', '--no-warnings', '--merge-output-format', 'mp4', '-o', tmp, url];
   let stderr = '';
+  const p = spawn(PY, ['-m', 'yt_dlp', ...args]);
   p.stderr.on('data', d => { stderr += d; });
-  p.on('error', (e) => { if (!res.headersSent) return res.status(500).send('dl spawn failed'); try { res.end(); } catch {} });
-  // if client cancels download, kill yt-dlp
   req.on('close', () => { try { p.kill(); } catch {} });
+  p.on('error', () => { if (!res.headersSent) res.status(500).send('dl spawn failed'); });
   p.on('close', (code) => {
-    if (code !== 0 && !res.writableEnded) {
-      console.error('yt-dlp dl failed:', stderr.slice(0, 500));
+    if (code !== 0) {
+      const msg = stderr.slice(0, 600);
+      console.error('yt-dlp dl failed:', msg);
+      if (!res.headersSent) {
+        if (/Requested format is not available/i.test(msg)) return res.status(400).send('That quality is not available for this video. Try best or audio.');
+        if (/ffmpeg|ffprobe|merge/i.test(msg)) return res.status(500).send('ffmpeg is missing — install ffmpeg to merge Shorts/HD (winget install ffmpeg).');
+        if (/Private video|Login required|cookies/i.test(msg)) return res.status(400).send('This video needs login/cookies.');
+        return res.status(500).send('Download failed: ' + msg.slice(0, 200));
+      }
+      try { res.end(); } catch {}
+      return;
     }
-    try { res.end(); } catch {}
+    // find the temp file (ext is known after merge)
+    const dir = os.tmpdir();
+    let file = null;
+    try {
+      const base = path.basename(tmp).split('.%')[0];
+      file = fs.readdirSync(dir).filter(f => f.startsWith(base)).map(f => path.join(dir, f)).sort((a,b)=>fs.statSync(b).mtimeMs-fs.statSync(a).mtimeMs)[0];
+    } catch {}
+    if (!file || !fs.existsSync(file)) { if (!res.headersSent) res.status(500).send('temp file missing'); return; }
+    try {
+      const stat = fs.statSync(file);
+      res.setHeader('Content-Length', stat.size);
+      const stream = fs.createReadStream(file);
+      stream.pipe(res);
+      stream.on('close', () => { try { fs.unlinkSync(file); } catch {} });
+    } catch (e) { if (!res.headersSent) res.status(500).send('stream failed'); }
   });
-  p.stdout.pipe(res);
 });
 
 app.listen(PORT, () => console.log(`grabbit running -> http://localhost:${PORT}/ (PY=${PY})`));
