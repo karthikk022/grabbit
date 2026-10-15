@@ -108,8 +108,11 @@ app.get('/api/dl', async (req, res) => {
   res.setHeader('X-Quality', quality);
   // Download to temp file first (allows ffmpeg merge for Shorts), then stream.
   // Piping stdout directly fails for Shorts: no combined format exists, merge needs a file.
+  // Temp lives on D: (116GB free) — C: only has ~3GB, too tight for 1hr videos.
   const os = require('os');
-  const tmp = path.join(os.tmpdir(), `grabbit-${Date.now()}-${Math.round(Math.random()*1e6)}.%(ext)s`);
+  const TMPDIR = process.env.GRABBIT_TMP || 'D:\\grabbit\\tmp';
+  try { fs.mkdirSync(TMPDIR, { recursive: true }); } catch {}
+  const tmp = path.join(TMPDIR, `grabbit-${Date.now()}-${Math.round(Math.random()*1e6)}.%(ext)s`);
   // video: merge bv+ba -> mp4 (needs ffmpeg). audio: extract -> m4a (merge-output-format m4a is invalid).
   const args = isAudio
     ? ['-f', quality, '--no-playlist', '--no-warnings', '--extract-audio', '--audio-format', 'm4a', '--audio-quality', '0', '-o', tmp, url]
@@ -133,7 +136,7 @@ app.get('/api/dl', async (req, res) => {
       return;
     }
     // find the temp file (ext is known after merge)
-    const dir = os.tmpdir();
+    const dir = TMPDIR;
     let file = null;
     try {
       const base = path.basename(tmp).split('.%')[0];
